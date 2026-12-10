@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 env:
   TZ: 'America/Bogota'
@@ -21,33 +22,40 @@ jobs:
       - name: Generate daily content
         run: python3 .github/scripts/daily_generate.py
 
-      - name: Commit and push
-        id: git_commit
+      - name: Create and merge Pull Request
+        id: git_pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "steff-360"
           git config user.email "steff.18random@gmail.com"
+          DATE=$(TZ='America/Bogota' date +%Y-%m-%d)
+          BRANCH="daily/$DATE-$(date +%s)"
+          git checkout -b "$BRANCH"
           git add .
           if git diff --staged --quiet; then
             echo "committed=false" >> $GITHUB_OUTPUT
             echo "No hay cambios nuevos hoy."
           else
-            DATE=$(TZ='America/Bogota' date +%Y-%m-%d)
             git commit -m "feat: daily practice - $DATE"
-            git push
+            git push origin "$BRANCH"
+            PR_URL=$(gh pr create --base main --head "$BRANCH" --title "feat: daily practice - $DATE" --body "Practica diaria automatica ($DATE)")
+            echo "PR creado: $PR_URL"
+            gh pr merge "$BRANCH" --merge --delete-branch
             echo "committed=true" >> $GITHUB_OUTPUT
-            echo "Commit realizado exitosamente para $DATE."
+            echo "pr_url=$PR_URL" >> $GITHUB_OUTPUT
           fi
 
       - name: Phone notification
-        if: success() && steps.git_commit.outputs.committed == 'true'
+        if: success() && steps.git_pr.outputs.committed == 'true'
         run: |
           DATE=$(TZ='America/Bogota' date +%Y-%m-%d)
-          REPO="$GITHUB_REPOSITORY"
+          PR_URL="${{ steps.git_pr.outputs.pr_url }}"
           REPO_NAME="sql-practice"
           curl --retry 3 --retry-delay 2 -s \
-            -H "Title: ✅ Commit diario: $REPO_NAME" \
+            -H "Title: ✅ PR mergeado: $REPO_NAME" \
             -H "Priority: max" \
             -H "Tags: white_check_mark,bell" \
-            -H "Click: https://github.com/$REPO" \
-            -d "Commit diario registrado en $REPO_NAME ($DATE)" \
+            -H "Click: $PR_URL" \
+            -d "Pull Request creado y mergeado en $REPO_NAME ($DATE)" \
             "https://ntfy.sh/steff360-daily-dev"
